@@ -1226,7 +1226,20 @@ export class Itdb implements Disposable {
    * Node/Deno). Filesystems without `rename` fall back to overwriting the
    * target and deleting the `.tmp` file. The iTunesDB is committed last.
    */
-  async save(options?: { skipArtwork?: boolean }): Promise<void> {
+  async save(options?: {
+    skipArtwork?: boolean;
+    /**
+     * Skip the unreferenced-media sweep.
+     *
+     * The sweep lists every music folder (and the artwork folder) on the
+     * device, which costs a full directory walk per call. A caller that saves
+     * after every track wants the database persisted but not that walk on each
+     * one: pass `skipCleanup` for the intermediate saves and let the final
+     * save sweep once. Skipping it never deletes anything, so a run that stops
+     * early leaves the media it wrote in place — the next full save sweeps it.
+     */
+    skipCleanup?: boolean;
+  }): Promise<void> {
     this.rebuildAlbums();
     this.preserveOriginalTracks();
     // MP3 cleanup: before any write, scan the device's music folders and
@@ -1237,7 +1250,7 @@ export class Itdb implements Disposable {
     // starts from a truly-empty music tree instead of accumulating stale
     // MP3s on disk. Files that ARE in the library are left untouched
     // (including ones preserved via rawHeader).
-    await this.cleanMediaFiles();
+    if (!options?.skipCleanup) await this.cleanMediaFiles();
     // On-The-Go playlists are ephemeral: Apple regenerates them from the
     // device's queue state (and they're only meaningful on a real iPod whose
     // owner built them). A stale OTG playlist persisted across syncs carries

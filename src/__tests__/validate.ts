@@ -1018,6 +1018,36 @@ test('Itdb replace-library flow rebuilds the master playlist and albums for the 
   assert(mhlps === 1, 'single mhlp playlist section after a replace-library sync');
 });
 
+test('save({ skipCleanup }) leaves the unreferenced-media sweep to the final save', async () => {
+  const fs = createMemoryFs({} as Record<string, Uint8Array>);
+  const seed = new ITunesDB({
+    tracks: [],
+    playlists: [],
+    albums: [],
+    sections: [],
+    rawHeader: new Uint8Array(0),
+  } as ITunesDB);
+  const seedBytes = writeDatabase(seed);
+  await fs.writeFile('/iPod_Control/iTunes/iTunesDB', seedBytes as ArrayBuffer);
+
+  // An audio file no track points at, exactly what the sweep exists to remove.
+  await fs.writeFile('/iPod_Control/Music/F03/orphan.mp3', new Uint8Array([0x49, 0x44, 0x33]));
+
+  const itdb = await Itdb.open(fs);
+  await itdb.save({ skipCleanup: true });
+  assert(
+    await fs.exists('/iPod_Control/Music/F03/orphan.mp3'),
+    'skipCleanup leaves the unreferenced file in place (no device walk per track)',
+  );
+
+  await itdb.save();
+  assert(
+    !(await fs.exists('/iPod_Control/Music/F03/orphan.mp3')),
+    'a full save still sweeps the unreferenced file',
+  );
+  itdb[Symbol.dispose]();
+});
+
 test('populated nano 4G DB: open->save round-trip is byte-identical and hash72 signature stays valid', async () => {
   const fixturePath = resolve(root, 'src/__tests__/fixtures/iTunesDB-nano4g-hash58.bin');
   const fixture = new Uint8Array(readFileSync(fixturePath));
