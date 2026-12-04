@@ -161,6 +161,8 @@ function parseMhla(reader: ItdbBinaryReader, albums: ItdbAlbum[]): void {
     const numMhod = reader.readUint32();
     const albumId = reader.readUint32();
     const dbid = reader.readUint64();
+    const kind = reader.readUint32();
+    const trackDbid = reader.readUint64();
 
     const albumRawHeader = new Uint8Array(reader.subreader(albumStart).readBytes(albumHeaderLen));
 
@@ -179,7 +181,7 @@ function parseMhla(reader: ItdbBinaryReader, albums: ItdbAlbum[]): void {
     }
 
     albums.push({
-      albumId, dbid, albumName, artistName,
+      albumId, dbid, kind, trackDbid, albumName, artistName,
       dataObjects, rawHeader: albumRawHeader,
     });
 

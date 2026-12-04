@@ -1,5 +1,21 @@
 import type { ItdbFileSystem } from './types.js';
 
+/**
+ * Whether an error means "this path is not there".
+ *
+ * The File System Access API reports a missing file or directory as
+ * `NotFoundError`. Anything else — `NotAllowedError` for a denied or stale
+ * handle, `TypeMismatchError` for a file where a directory was expected — is a
+ * real failure and must not be mistaken for an absent file.
+ */
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'NotFoundError'
+  );
+}
+
 async function getDirHandle(root: FileSystemDirectoryHandle, path: string, create: boolean): Promise<FileSystemDirectoryHandle> {
   const parts = path.split('/').filter(p => p.length > 0);
   let dir = root;
@@ -52,9 +68,13 @@ export function createBrowserFs(root: FileSystemDirectoryHandle): ItdbFileSystem
         const handle = await getFileHandle(root, path, false);
         await handle.getFile();
         return true;
-      } catch {
-        // A missing parent directory or a missing file both mean "not present".
-        return false;
+      } catch (error) {
+        // Only a genuine "not there" means absent. A denied or stale handle
+        // throws NotAllowedError / TypeMismatchError, and reporting that as
+        // "missing" made `Itdb.open` build a fresh empty database and write it
+        // back over the real library — the device then read as 0 tracks.
+        if (isNotFound(error)) return false;
+        throw error;
       }
     },
     async mkdir(path: string): Promise<void> {

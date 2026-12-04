@@ -151,3 +151,19 @@ export const IPOD_MODELS: Record<string, ModelEntry> = {
   'MC544': { name: 'iPod touch (4th generation)', shortName: 'Touch 4G', generation: 'TOUCH_4', capacityGB: 32, artworkFormats: TOUCH_FORMATS },
   'MC547': { name: 'iPod touch (4th generation)', shortName: 'Touch 4G', generation: 'TOUCH_4', capacityGB: 64, artworkFormats: TOUCH_FORMATS },
 };
+
+/**
+ * Every artwork format any model declares, keyed by `formatId`.
+ *
+ * A device's existing ArtworkDB `mhif` entries carry only a format id, so this
+ * is what lets a writer adopt the formats the device already uses instead of
+ * the model table's guess. Apple writes `1031`/`1027` on an MB029 classic,
+ * while the model table lists `1061`/`1055`/`1068`/`1060` for `CLASSIC_1`;
+ * writing the table's set produced images the firmware never looked for.
+ */
+export const ARTWORK_FORMATS_BY_ID: ReadonlyMap<number, ItdbArtworkFormat> =
+  new Map(
+    Object.values(IPOD_MODELS)
+      .flatMap((model) => model.artworkFormats)
+      .map((format) => [format.formatId, format] as const),
+  );

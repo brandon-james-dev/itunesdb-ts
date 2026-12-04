@@ -10,6 +10,7 @@ import { resolveRoot, joinRootPath } from '../../common/fs/root.js';
 import type { ItdbRootHandle, ItdbResolvedRoot } from '../../common/fs/root.js';
 import { createDefaultFs, createDefaultImageDecoder } from '../../common/env.js';
 import { ITUNESDB_FILE_RELATIVE_PATH } from '../constants/index.js';
+import { defaultPlaylistDataObjects } from '../playlist/playlistDataObjects.js';
 import type { ItdbTrack } from '../track/types.js';
 import type { ItdbPlaylist, ItdbPlaylistItem } from '../playlist/types.js';
 import type { ItdbAlbum } from '../album/types.js';
@@ -187,7 +188,7 @@ export class ITunesDB implements Disposable {
       sortOrder: this.playlists.length,
       name,
       items: trackIds.map(trackId => ({ trackId, timestamp: now, rawHeader: new Uint8Array(0) })),
-      dataObjects: [],
+      dataObjects: defaultPlaylistDataObjects(),
       rawHeader: new Uint8Array(0),
     };
     this.playlists.push(playlist);

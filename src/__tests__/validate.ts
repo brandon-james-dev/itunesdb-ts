@@ -201,7 +201,10 @@ try {
       assert(auto.tracks.length > 0, `mounted iPod has ${auto.tracks.length} track(s)`);
     }
     const autoDev = await Itdb.open({ device: detectDevice('MB598') });
-    assert(autoDev.artworkFormats.length === 4, `Auto fs + device picked ${autoDev.artworkFormats.length} artwork formats`);
+    // Formats are adopted from the mounted device's own ArtworkDB when it
+    // declares them, so the count follows that device rather than the model
+    // table. Assert only that a usable set came back.
+    assert(autoDev.artworkFormats.length > 0, `Auto fs + device picked ${autoDev.artworkFormats.length} artwork formats`);
     autoDev[Symbol.dispose]();
 
     const autoItunes = await ITunesDB.open();
@@ -222,7 +225,7 @@ try {
     {
       const auto = await Itdb.open({ device: detectDevice('MB598') });
       assert(auto.tracks.length === 0, 'Itdb.open({ device }) with auto-inferred fs');
-      assert(auto.artworkFormats.length === 4, `Auto fs + device picked ${auto.artworkFormats.length} artwork formats`);
+      assert(auto.artworkFormats.length > 0, `Auto fs + device picked ${auto.artworkFormats.length} artwork formats`);
       auto[Symbol.dispose]();
     }
 
@@ -443,6 +446,16 @@ console.log('\n=== Entity methods ===');
   assert(itunesDb.updateTrack(999999, { rating: 1 }) === false, 'updateTrack with unknown id returned false');
   const pl = itunesDb.addPlaylist('My Favorites', [first.trackId]);
   assert(pl.name === 'My Favorites' && itunesDb.getPlaylist(pl.playlistId)?.items.length === 1, 'addPlaylist created a playlist with the track');
+  // Apple's parser rejects the whole database when a playlist lacks the
+  // type-100 and type-102 mhod children every Apple playlist carries. A
+  // playlist written with only its name made Finder and Apple Music report
+  // the device as unreadable (AMPDevicesAgent error 9038).
+  const plTypes = pl.dataObjects.map(d => d.type);
+  assert(plTypes.includes(100) && plTypes.includes(102), `addPlaylist seeded mhod 100+102 (got [${plTypes.join(',')}])`);
+  const settings = pl.dataObjects.find(d => d.type === 100);
+  const order = pl.dataObjects.find(d => d.type === 102);
+  assert(settings?.rawBody?.length === 624 && settings.rawBody[0x12] === 1 && settings.rawBody[0x14] === 5, 'type-100 body matches Apple (624 bytes, 0x12=1, 0x14=5)');
+  assert(order?.rawBody?.length === 332 && order.rawBody[0x00] === 1 && order.rawBody[0x08] === 1 && order.rawBody[0x4c] === 4 && order.rawBody[0x8c] === 0x78, 'type-102 body matches Apple (332 bytes, 0x00=1, 0x08=1, 0x4c=4, 0x8c=0x78)');
   assert(itunesDb.addTrackToPlaylist(pl.playlistId, first.trackId) === false, 'addTrackToPlaylist rejected a duplicate');
   const other = await itunesDb.addTrack({ ipodPath: ':iPod_Control:Music:F01:other.mp3', title: 'Other' });
   assert(itunesDb.addTrackToPlaylist(pl.playlistId, other.trackId) === true, 'addTrackToPlaylist appended a new track');
@@ -552,7 +565,15 @@ function sameBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
   assert(itdb.tracks.length === 1, `Itdb.open read ${itdb.tracks.length} track(s)`);
   assert(itdb.artwork !== null, 'Itdb.open read the ArtworkDB');
   assert(itdb.masterPlaylist.isMaster === true, 'Itdb.open marked the first playlist as master');
-  assert(itdb.artworkFormats.length === device.artworkFormats.length, `Itdb artworkFormats from device: ${itdb.artworkFormats.length}`);
+  // Artwork formats are adopted from the device's own ArtworkDB when it
+  // declares them: a classic whose ArtworkDB lists 1061/1055/1068/1060 must be
+  // written in those formats, not the model table's, or the firmware renders
+  // blank tiles. Fall back to the model table only when the DB declares none.
+  const declaredFormats = artDb.fileInfos.length;
+  assert(
+    itdb.artworkFormats.length === (declaredFormats > 0 ? declaredFormats : device.artworkFormats.length),
+    `Itdb artworkFormats from device: ${itdb.artworkFormats.length} (declared ${declaredFormats}, model ${device.artworkFormats.length})`,
+  );
 
   const mp3Bytes = new Uint8Array(16);
   mp3Bytes.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 6], 0); // "ID3" v2.4 header → .mp3
@@ -989,6 +1010,8 @@ test('Itdb replace-library flow rebuilds the master playlist and albums for the 
   assert(master.items[0].objects?.[0]?.type === 100, 'master mhip carries the type-100 position mhod');
   assert(parsed.albums.length === 1, 'one album rebuilt for the current track');
   assert(parsed.albums[0]!.dbid !== track.dbid, 'album dbid is distinct from the track dbid (no id collision)');
+  assert(parsed.albums[0]!.kind === 2, 'album kind is 2 (kAlbumKind_Other) — 0 fails Finder read with 9038');
+  assert(parsed.albums[0]!.trackDbid === track.dbid, 'album +0x20 holds the first track dbid like Apple');
   assert(parsed.albums[0]?.dataObjects.some((o) => o.type === 200 && o.stringValue === 'Brand New Man'), 'album name written as a type-200 mhod');
   const latin2 = Buffer.from(written).toString('latin1');
   const mhlps = (latin2.match(/mhlp/g) || []).length;

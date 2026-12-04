@@ -5,6 +5,7 @@ import { dateToMac } from '../common/constants/index.js';
 import { ITUNESDB_HEADER_SIZES } from '../itunesdb/constants/index.js';
 import type { ItdbDeviceInfo, ItdbArtworkFormat, ItdbPixelFormat, ItdbGeneration } from '../device/types.js';
 import { detectDevice } from '../device/detectDevice.js';
+import { ARTWORK_FORMATS_BY_ID } from '../device/models.js';
 import { readSysInfo, SYSTEM_DIR } from '../device/sysInfo.js';
 import { checksumTypeForDevice, applyHash58, applyHash72, buildHashInfo, extractHash72IvRandom } from '../common/checksum/index.js';
 import type { ItdbImageDecoder, ItdbRawImage } from '../artworkdb/artwork/index.js';
@@ -17,6 +18,7 @@ import type { ItdbTrack } from '../itunesdb/track/types.js';
 import type { ItdbPlaylist } from '../itunesdb/playlist/types.js';
 import type { ItdbAlbum } from '../itunesdb/album/types.js';
 import type { ItdbDataObject } from '../itunesdb/track/types.js';
+import { defaultPlaylistDataObjects } from '../itunesdb/playlist/playlistDataObjects.js';
 import { ArtworkDB } from '../artworkdb/database/ArtworkDB.js';
 import type { ItdbImageItem, ItdbThumbnail, ItdbFileInfo } from '../artworkdb/database/types.js';
 import { writeArtworkDatabase } from '../artworkdb/database/writeArtworkDatabase.js';
@@ -286,6 +288,23 @@ export class Itdb implements Disposable {
     this.resolvedDevice = options.device;
     this.artworkFormats =
       options.artworkFormats ??
+      // Adopt the formats the device's ArtworkDB already declares. Apple's own
+      // DB is the authority on what this unit displays: an MB029 classic uses
+      // 1031/1027, not the model table's 1061/1055/1068/1060, and images
+      // written in the table's set were never shown.
+      (artwork?.fileInfos?.length
+        ? (() => {
+            const resolved = artwork.fileInfos.map((info) =>
+              ARTWORK_FORMATS_BY_ID.get(info.formatId),
+            );
+            // Adopt the device's declared set only when every id resolves.
+            // A partially-resolved set would silently drop a format the
+            // firmware expects, so fall back to the model table instead.
+            return resolved.every((format): format is ItdbArtworkFormat => !!format)
+              ? resolved
+              : undefined;
+          })()
+        : undefined) ??
       (options.device ? options.device.artworkFormats : undefined) ??
       [];
     // Library-wide id counter — Apple draws trackIds AND albumIds from ONE
@@ -623,7 +642,7 @@ export class Itdb implements Disposable {
       name,
       isMaster: false,
       items: [],
-      dataObjects: [],
+      dataObjects: defaultPlaylistDataObjects(),
       rawHeader: new Uint8Array(0),
     };
     this.db.playlists.push(pl);
@@ -1005,6 +1024,10 @@ export class Itdb implements Disposable {
           // T2343.albumId=2347 == Album 2347's albumId). So: unique album
           // dbids, and the track→album linkage via albumId (kept below).
           dbid: existing?.dbid ?? randomU64(),
+          // Apple writes kind 2 and the first track's dbid at +0x1C/+0x20;
+          // kind 0 fails Finder's read (AMPDevicesAgent error 9038).
+          kind: existing?.kind || 2,
+          trackDbid: track.dbid,
           albumName: album || undefined,
           artistName: artist || undefined,
           dataObjects,

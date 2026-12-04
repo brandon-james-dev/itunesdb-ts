@@ -7,6 +7,9 @@ import { writeTrack } from '../track/writeTrack.js';
 import { writePlaylist } from '../playlist/writePlaylist.js';
 import { writeDataObject } from '../track/writeDataObject.js';
 
+/** mhia +0x1C value Apple writes for music albums (kAlbumKind_Other). */
+const ALBUM_KIND_OTHER = 2;
+
 /**
  * libgpod's `prepare_itdb_for_write` id assignment, applied at write time:
  *
@@ -296,6 +299,10 @@ function writeAlbumSection(writer: ItdbBinaryWriter, db: ITunesDB): void {
     writer.writeUint32(album.dataObjects.length);
     writer.writeUint32(album.albumId);
     writer.writeUint64(album.dbid);
+    // +0x1C album kind and +0x20 track dbid. Apple's parser asserts
+    // albumKind == kAlbumKind_Other (2) and fails the read with 9038 on 0.
+    writer.writeUint32(album.kind || ALBUM_KIND_OTHER);
+    if (album.trackDbid !== undefined) writer.writeUint64(album.trackDbid);
 
     writer.seek(albumStart + albumHeaderLen);
 

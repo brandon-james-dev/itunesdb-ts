@@ -18,7 +18,6 @@ export type ItdbChecksumType = 'none' | 'hash58' | 'hash72' | 'hashAB';
  */
 export function checksumTypeForGeneration(generation: ItdbGeneration): ItdbChecksumType {
   switch (generation) {
-    case 'CLASSIC_1':
     case 'CLASSIC_2':
     case 'CLASSIC_3':
     case 'NANO_3':
@@ -38,6 +37,12 @@ export function checksumTypeForGeneration(generation: ItdbGeneration): ItdbCheck
     default:
       // FIRST..FOURTH, PHOTO, MINI_1/2, SHUFFLE_1..4, VIDEO_1/2,
       // NANO_1/2, MOBILE, UNKNOWN — no checksum required.
+      //
+      // CLASSIC_1 belongs here too: an Apple-Music-written MB029 classic
+      // carries scheme@0x30 = 0 and an all-zero hash58, and the device boots
+      // and syncs with it. Forcing hash58 on that generation produced a
+      // signature the firmware rejected, which wiped the library on boot and
+      // made Finder and Apple Music report the device as unreadable.
       return 'none';
   }
 }
