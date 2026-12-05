@@ -1048,6 +1048,41 @@ test('save({ skipCleanup }) leaves the unreferenced-media sweep to the final sav
   itdb[Symbol.dispose]();
 });
 
+test('save({ skipArtwork }) keeps pending art for the final save', async () => {
+  const fs = createMemoryFs({} as Record<string, Uint8Array>);
+  const seed = new ITunesDB({
+    tracks: [],
+    playlists: [],
+    albums: [],
+    sections: [],
+    rawHeader: new Uint8Array(0),
+  } as ITunesDB);
+  await fs.writeFile('/iPod_Control/iTunes/iTunesDB', writeDatabase(seed) as ArrayBuffer);
+
+  const itdb = await Itdb.open(fs, { artworkFormats: detectDevice('MB029')!.artworkFormats });
+  const track = await itdb.addTrack(
+    { title: 'Neon Moon', artist: 'Brooks & Dunn', album: 'Brand New Man', length: 93, bitrate: 160, year: 1991 },
+    new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+  );
+
+  const rgba = { width: 8, height: 8, pixels: new Uint8Array(8 * 8 * 4).fill(128) };
+  await itdb.setArtwork(track.trackId, rgba);
+
+  await itdb.save({ skipArtwork: true, skipCleanup: true });
+  assert(
+    itdb.artworkDirty,
+    'skipArtwork leaves the artwork dirty so the final save still writes it',
+  );
+
+  await itdb.save();
+  assert(!itdb.artworkDirty, 'the final save clears the artwork flag');
+  assert(
+    (itdb.artwork?.images.length ?? 0) > 0,
+    'the final save writes the artwork skipped by the intermediate save',
+  );
+  itdb[Symbol.dispose]();
+});
+
 test('populated nano 4G DB: open->save round-trip is byte-identical and hash72 signature stays valid', async () => {
   const fixturePath = resolve(root, 'src/__tests__/fixtures/iTunesDB-nano4g-hash58.bin');
   const fixture = new Uint8Array(readFileSync(fixturePath));

@@ -1475,7 +1475,7 @@ export class Itdb implements Disposable {
     } finally {
       this.ithmbCache = new Map();
     }
-    if (this.artworkDirty) {
+    if (this.artworkDirty && !options?.skipArtwork) {
       this.pendingPixels.clear();
       this.artworkDirty = false;
       if (this.fs.remove) {
