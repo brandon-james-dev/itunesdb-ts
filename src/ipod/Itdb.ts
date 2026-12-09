@@ -272,6 +272,18 @@ export class Itdb implements Disposable {
   /** ithmb contents read during the current save/getArtwork call; cleared on every save. */
   private ithmbCache = new Map<string, Uint8Array>();
 
+  /**
+   * Whether the artwork files on the device still hold every image in
+   * {@link artwork} at the offsets the model records.
+   *
+   * True while a run only ADDS images: their thumbnails can be appended to the
+   * existing `.ithmb` chunks without touching the bytes already there. Any
+   * removal or replacement clears it, because the removed image's bytes would
+   * otherwise stay referenced by nothing and the chunk would have to be
+   * rebuilt to drop them.
+   */
+  private artworkAppendOnly = true;
+
   /** Original iTunesDB bytes as read at {@link open}; written to `iTunesDB.bak` on the first save. */
   private readonly originalItunesDb: Uint8Array | null;
 
@@ -873,6 +885,7 @@ export class Itdb implements Disposable {
       return !match;
     });
     if (this.artwork.images.length !== before) this.artworkDirty = true;
+    if (this.artwork.images.length !== before) this.artworkAppendOnly = false;
   }
 
   /**
@@ -894,6 +907,7 @@ export class Itdb implements Disposable {
       this.artwork.images = [];
       this.artwork.nextId = 100;
       this.artworkDirty = true;
+      this.artworkAppendOnly = false;
     }
     this.pendingPixels.clear();
     for (const playlist of this.db.playlists) playlist.items = [];
@@ -912,6 +926,7 @@ export class Itdb implements Disposable {
       this.artwork.images = [];
       this.artwork.nextId = 100;
       this.artworkDirty = true;
+      this.artworkAppendOnly = false;
     }
     this.pendingPixels.clear();
     const master = this.db.playlists.find(p => p.isMaster);
@@ -1076,6 +1091,7 @@ export class Itdb implements Disposable {
       this.artwork.images = [];
       this.artwork.nextId = 100;
       this.artworkDirty = true;
+      this.artworkAppendOnly = false;
     }
     this.pendingPixels.clear();
   }
@@ -1096,6 +1112,13 @@ export class Itdb implements Disposable {
     if (!art) return [];
     this.ithmbCache = new Map();
     const cache = this.ithmbCache;
+    // Append-only fast path: the device already holds every existing image, so
+    // only the thumbnails added since the last write need to cross the wire.
+    // A per-track save then costs one image instead of the whole artwork set.
+    if (this.artworkAppendOnly && this.fs.appendFile) {
+      const appended = await this.appendArtwork(art, cache);
+      if (appended) return appended;
+    }
     const placements: Array<[ItdbThumbnail, number, number]> = [];
     const chunks = new Map<string, Uint8Array[]>();
     const sizes = new Map<string, number>();
@@ -1143,7 +1166,99 @@ export class Itdb implements Disposable {
       throw new ItdbError(`save aborted: serialized ArtworkDB failed validation (images ${artValidated.images.length}/${art.images.length})`);
     }
     tmps.push(await writeTmp(this.fs, IpodPaths.ARTWORKDB, new Uint8Array(artBytes)));
+    this.artworkAppendOnly = true;
     return tmps;
+  }
+
+  /**
+   * Append the thumbnails added since the last artwork write to the existing
+   * `.ithmb` chunks, leaving every byte already on the device in place.
+   *
+   * Returns the staged ArtworkDB write, or null when appending is not safe and
+   * the caller must rebuild in full. Appending is refused when an image has no
+   * pending pixels (it was parsed from the device, so its bytes are already
+   * there and its offset is authoritative) but its recorded range does not fit
+   * the chunk — that means the file on disk is not the one the model describes.
+   */
+  private async appendArtwork(
+    art: ArtworkDB,
+    cache: Map<string, Uint8Array>,
+  ): Promise<TmpFile[] | null> {
+    const append = this.fs.appendFile;
+    if (!append) return null;
+    // Nothing pending: every image is already on the device.
+    if (this.pendingPixels.size === 0) return null;
+
+    const pending = new Set(this.pendingPixels.keys());
+    // End of each chunk as the model records it, so a new thumbnail lands after
+    // the last existing one instead of overwriting it.
+    const ends = new Map<string, number>();
+    for (const image of art.images) {
+      if (pending.has(image.imageId)) continue;
+      for (const thumb of image.thumbnails) {
+        const name = ithmbPhys(thumb.filename);
+        const end = thumb.itmbOffset + thumb.imageSize;
+        if (end > (ends.get(name) ?? 0)) ends.set(name, end);
+      }
+    }
+
+    const formatSizes = new Map<number, number>();
+    const appended: Array<[ItdbThumbnail, number, number]> = [];
+    const writes = new Map<string, Uint8Array[]>();
+    for (const image of art.images) {
+      if (!pending.has(image.imageId)) {
+        for (const thumb of image.thumbnails) {
+          if (!formatSizes.has(thumb.formatId)) formatSizes.set(thumb.formatId, thumb.imageSize);
+        }
+        continue;
+      }
+      for (const thumb of image.thumbnails) {
+        const bytes = await this.thumbnailBytes(image, thumb, cache);
+        const name = ithmbPhys(thumb.filename);
+        const offset = ends.get(name) ?? 0;
+        const list = writes.get(name) ?? [];
+        list.push(bytes);
+        writes.set(name, list);
+        ends.set(name, offset + bytes.length);
+        appended.push([thumb, offset, bytes.length]);
+        if (!formatSizes.has(thumb.formatId)) formatSizes.set(thumb.formatId, bytes.length);
+      }
+    }
+    if (appended.length === 0) return null;
+
+    await this.fs.mkdir(fsPath(IpodPaths.ARTWORK_DIR));
+    // Append chunk by chunk. A failure part-way leaves trailing bytes no
+    // thumbnail points at; the next full rebuild drops them.
+    for (const [name, list] of writes) {
+      let total = 0;
+      for (const c of list) total += c.length;
+      const out = new Uint8Array(total);
+      let p = 0;
+      for (const c of list) {
+        out.set(c, p);
+        p += c.length;
+      }
+      await append(`${IpodPaths.ARTWORK_DIR}/${name}`, out.buffer as ArrayBuffer);
+    }
+    for (const [thumb, offset, size] of appended) {
+      thumb.itmbOffset = offset;
+      thumb.imageSize = size;
+    }
+
+    for (const f of this.artworkFormats) {
+      if (!formatSizes.has(f.formatId)) formatSizes.set(f.formatId, imageByteSize(f));
+    }
+    const existing = new Map(art.fileInfos.map(f => [f.formatId, f]));
+    art.fileInfos = [...formatSizes].map(([formatId, imageSize]) => {
+      const prev = existing.get(formatId);
+      return prev ? { ...prev, formatId, imageSize } : { formatId, imageSize, rawHeader: new Uint8Array(0) };
+    });
+    const artBytes = writeArtworkDatabase(art);
+    const artValidated = ArtworkDB.parse(artBytes);
+    if (artValidated.images.length !== art.images.length) {
+      throw new ItdbError(`save aborted: serialized ArtworkDB failed validation (images ${artValidated.images.length}/${art.images.length})`);
+    }
+    return [await writeTmp(this.fs, IpodPaths.ARTWORKDB, new Uint8Array(artBytes))];
   }
 
   /**

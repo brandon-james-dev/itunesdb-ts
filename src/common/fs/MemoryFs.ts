@@ -48,6 +48,16 @@ export function createMemoryFs(
       writeSync(path, new Uint8Array(data));
     },
 
+    async appendFile(path: string, data: ArrayBuffer): Promise<void> {
+      const p = normalizePath(path);
+      const prev = files.get(p);
+      const add = new Uint8Array(data);
+      const out = new Uint8Array((prev?.length ?? 0) + add.length);
+      if (prev) out.set(prev, 0);
+      out.set(add, prev?.length ?? 0);
+      writeSync(path, out);
+    },
+
     async exists(path: string): Promise<boolean> {
       const p = normalizePath(path);
       return files.has(p) || dirs.has(p);

@@ -63,6 +63,19 @@ export function createBrowserFs(root: FileSystemDirectoryHandle): ItdbFileSystem
         await writable.close();
       }
     },
+    async appendFile(path: string, data: ArrayBuffer): Promise<void> {
+      const handle = await getFileHandle(root, path, true);
+      // keepExistingData leaves the current bytes in place and the positional
+      // write lands after them, so only the new thumbnail crosses the wire
+      // instead of the whole .ithmb chunk.
+      const writable = await handle.createWritable({ keepExistingData: true });
+      try {
+        const size = (await handle.getFile()).size;
+        await writable.write({ type: "write", position: size, data });
+      } finally {
+        await writable.close();
+      }
+    },
     async exists(path: string): Promise<boolean> {
       try {
         const handle = await getFileHandle(root, path, false);

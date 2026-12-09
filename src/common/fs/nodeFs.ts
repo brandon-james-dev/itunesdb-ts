@@ -39,6 +39,11 @@ export function createNodeFs(root: string): ItdbFileSystem {
       await mkdir(dirname(full), { recursive: true });
       await writeFile(full, Buffer.from(data));
     },
+    async appendFile(path: string, data: ArrayBuffer): Promise<void> {
+      const [full, { mkdir, appendFile }, { dirname }] = await Promise.all([resolvePath(path), fsPromisesP, nodePathP]);
+      await mkdir(dirname(full), { recursive: true });
+      await appendFile(full, Buffer.from(data));
+    },
     async exists(path: string): Promise<boolean> {
       const [full, { promises }] = await Promise.all([resolvePath(path), nodeFsP]);
       try {

@@ -14,6 +14,15 @@ export interface ItdbFileSystem {
   readFile(path: string): Promise<ArrayBuffer>;
   /** Write an ArrayBuffer to the given path, creating parent directories as needed. */
   writeFile(path: string, data: ArrayBuffer): Promise<void>;
+  /**
+   * Append bytes to a file, creating it if absent.
+   *
+   * Optional. The artwork writer uses it to add a new thumbnail to an
+   * `.ithmb` chunk without rewriting the whole file, which is what makes a
+   * per-track artwork save cost the new image instead of the entire artwork
+   * set. Without it, artwork is rebuilt in full on every save.
+   */
+  appendFile?(path: string, data: ArrayBuffer): Promise<void>;
   /** Check whether a file or directory exists at the given path. */
   exists(path: string): Promise<boolean>;
   /** Create a directory (and parents) if it does not already exist. */

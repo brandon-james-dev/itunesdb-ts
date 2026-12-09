@@ -1140,6 +1140,66 @@ test('populated nano 4G DB: save after addTrack re-signs hash72 (Apple validatio
   }
 });
 
+test('artwork appends per track instead of rebuilding every chunk', async () => {
+  const fs = createMemoryFs();
+  // Count appends so the test proves the second save appended instead of
+  // rebuilding: a full rebuild writes the same total bytes, so size alone
+  // cannot tell the two apart.
+  let appends = 0;
+  const baseAppend = fs.appendFile!.bind(fs);
+  fs.appendFile = async (path, data) => {
+    appends++;
+    return baseAppend(path, data);
+  };
+  const device = detectDevice('MB029')!;
+  device.firewireGuid = '000A27001621FEB5';
+  const itdb = await Itdb.open(fs, { device });
+
+  const mp3 = new Uint8Array(16);
+  mp3.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 6], 0);
+  const rgba = { width: 8, height: 8, pixels: new Uint8Array(8 * 8 * 4).fill(200) };
+
+  // First track: nothing on the device yet, so this is a full rebuild.
+  const a = await itdb.addTrack({ title: 'First', artist: 'A' }, mp3);
+  await itdb.setArtwork(a.trackId, rgba);
+  await itdb.save();
+  const chunkA = `iPod_Control/Artwork/F${itdb.artworkFormats[0]!.formatId}_1.ithmb`;
+  const sizeAfterFirst = (await fs.readFile(chunkA)).byteLength;
+  assert(sizeAfterFirst > 0, `first save wrote the chunk (${sizeAfterFirst} bytes)`);
+  // Appending to a chunk that does not exist yet creates it, so the first save
+  // appends once per format too. What matters is that the second save adds
+  // exactly one more append per format rather than rewriting every chunk.
+  const appendsAfterFirst = appends;
+  assert(appendsAfterFirst > 0, `first save wrote ${appendsAfterFirst} chunk(s)`);
+
+  // Second track: only its thumbnails are new, so they are appended.
+  const b = await itdb.addTrack({ title: 'Second', artist: 'B' }, mp3);
+  await itdb.setArtwork(b.trackId, rgba);
+  await itdb.save();
+  const chunk = new Uint8Array(await fs.readFile(chunkA));
+  assert(chunk.byteLength > sizeAfterFirst, `chunk grew by the appended thumbnail (${sizeAfterFirst} → ${chunk.byteLength})`);
+  assert(appends === appendsAfterFirst * 2, `second save appended one thumbnail per format (${appendsAfterFirst} → ${appends})`);
+
+  // Every thumbnail must still point at its own bytes inside the chunk.
+  const reopened = await Itdb.open(fs, { device });
+  assert(reopened.artwork!.images.length === 2, `both images survive (${reopened.artwork!.images.length})`);
+  for (const image of reopened.artwork!.images) {
+    for (const thumb of image.thumbnails) {
+      const file = new Uint8Array(await fs.readFile(`iPod_Control/Artwork/${thumb.filename.replace(/^:/, '')}`));
+      assert(
+        thumb.itmbOffset + thumb.imageSize <= file.byteLength,
+        `thumbnail ${image.imageId}/${thumb.formatId} fits its chunk (${thumb.itmbOffset}+${thumb.imageSize} <= ${file.byteLength})`,
+      );
+    }
+  }
+  // The first image's bytes must be untouched by the append.
+  const first = reopened.artwork!.images.find(i => i.imageId === 1)!;
+  const firstThumb = first.thumbnails[0]!;
+  assert(firstThumb.itmbOffset === 0, `first image still starts at offset 0 (got ${firstThumb.itmbOffset})`);
+  reopened[Symbol.dispose]();
+  itdb[Symbol.dispose]();
+});
+
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);
 
 if (failed > 0) process.exit(1);
